@@ -9,8 +9,7 @@ from dotenv import load_dotenv
 from PIL import Image
 from google import genai
 from google.genai import types
-from algorithms import calculate_dynamic_spot_confidence
-from algorithms import evaluate_user_reputation
+from algorithms import calculate_dynamic_spot_confidence, evaluate_user_reputation
 
 load_dotenv()
 
@@ -48,7 +47,7 @@ def analyze_with_gemini(image: Image.Image, prompt: str, json_mode: bool = False
                 config=config
             )
             reply = response.text.strip()
-            print(f"\n--- Başarıyla Çalışan Model: {model_name} ---\n")
+            print(f"\n--- 🤖 Başarıyla Çalışan Model: {model_name} ---\n")
             return reply
         except Exception as e:
             last_error = str(e)
@@ -82,14 +81,16 @@ async def analyze_image(file: UploadFile = File(...)):
     is_parking_area = False
     has_no_parking_sign = False
 
-    prompt = """Bu görseli incele ve SADECE aşağıdaki JSON formatında yanıt ver:
-{
-  "is_parking_area": true,
-  "has_no_parking_sign": false
-}
-Kurallar:
-- Görsel açık veya kapalı bir otopark yeri, park çizgileri olan bir alan, yol kenarı park cebi veya araç park edilebilecek bir sokak/alan gösteriyorsa is_parking_area değerini true yap. Alakasız bir nesne, selfie, hayvan, ev içi veya ekran görüntüsü ise false yap.
-- Görselde Park Yapılmaz, Park Etmek Yasaktır veya kırmızı çizgili P park yasağı tabelası varsa has_no_parking_sign değerini true yap, yoksa false yap."""
+    prompt = (
+        "Bu görseli incele ve SADECE aşağıdaki JSON formatında yanıt ver:\n"
+        "{\n"
+        "  \"is_parking_area\": true veya false,\n"
+        "  \"has_no_parking_sign\": true veya false\n"
+        "}\n"
+        "Kurallar:\n"
+        "- Görsel açık veya kapalı bir otopark yeri, park çizgileri olan bir alan, yol kenarı park cebi veya araç park edilebilecek bir sokak/alan gösteriyorsa is_parking_area: true yap. Alakasız bir nesne, selfie, hayvan, ev içi veya ekran görüntüsü ise false yap.\n"
+        "- Görselde 'Park Yapılmaz', 'Park Etmek Yasaktır' veya kırmızı çizgili 'P' park yasağı tabelası varsa has_no_parking_sign: true yap, yoksa false yap."
+    )
 
     try:
         raw_reply = analyze_with_gemini(image, prompt, json_mode=True)
@@ -128,17 +129,19 @@ async def analyze_license(file: UploadFile = File(...)):
     contents = await file.read()
     image = Image.open(io.BytesIO(contents))
 
-    prompt = """Bu görseli incele. Görsel geçerli bir sürücü belgesi (ehliyet) ise üzerindeki bilgileri ayıkla.
-Yanıtı SADECE aşağıdaki JSON şemasında ver, okunamayan veya bulunmayan alanlara null yaz:
-{
-  "is_valid_license": true,
-  "full_name": "Adı ve Soyadı",
-  "tc_no": "11 haneli T.C. Kimlik Numarası",
-  "birth_date": "GG.AA.YYYY formatında doğum tarihi",
-  "license_class": "Ehliyet sınıfı (ör: B, A2)",
-  "expiry_date": "GG.AA.YYYY formatında son geçerlilik tarihi",
-  "document_no": "Belge / Seri numarası"
-}"""
+    prompt = (
+        "Bu görseli incele. Görsel geçerli bir sürücü belgesi (ehliyet) ise üzerindeki bilgileri ayıkla. "
+        "Yanıtı SADECE aşağıdaki JSON şemasında ver, okunamayan veya bulunmayan alanlara null yaz:\n"
+        "{\n"
+        "  \"is_valid_license\": true veya false,\n"
+        "  \"full_name\": \"Adı ve Soyadı\",\n"
+        "  \"tc_no\": \"11 haneli T.C. Kimlik Numarası\",\n"
+        "  \"birth_date\": \"GG.AA.YYYY formatında doğum tarihi\",\n"
+        "  \"license_class\": \"Ehliyet sınıfı (ör: B, A2)\",\n"
+        "  \"expiry_date\": \"GG.AA.YYYY formatında son geçerlilik tarihi\",\n"
+        "  \"document_no\": \"Belge / Seri numarası\"\n"
+        "}"
+    )
 
     try:
         raw_reply = analyze_with_gemini(image, prompt, json_mode=True)
@@ -171,20 +174,23 @@ async def analyze_license_back(file: UploadFile = File(...)):
     image_bytes = await file.read()
     image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
 
-    prompt = """Sen bir sürücü belgesi doğrulama asistanısın. Yüklenen görselin bir T.C. veya uluslararası sürücü belgesinin ARKA YÜZÜ olup olmadığını kontrol et ve yanıtı SADECE aşağıdaki JSON şemasında ver:
-{
-  "is_valid_license": true,
-  "serial_or_barcode_no": "Varsa sağ üst/sol alttaki belge seri veya barkod numarası, yoksa null",
-  "class_details": [
-    {
-      "license_class": "B",
-      "issue_date": "GG.AA.YYYY (10. sütun)",
-      "expiry_date": "GG.AA.YYYY (11. sütun)",
-      "restriction_codes": "Varsa 12. sütundaki kod (örn: 01.06), yoksa null"
-    }
-  ],
-  "general_restrictions": "Varsa 12. madde genel kısıtlama kodları, yoksa null"
-}"""
+    prompt = (
+        "Sen bir sürücü belgesi doğrulama asistanısın. Yüklenen görselin bir T.C. veya uluslararası "
+        "sürücü belgesinin ARKA YÜZÜ olup olmadığını kontrol et ve yanıtı SADECE aşağıdaki JSON şemasında ver:\n"
+        "{\n"
+        "  \"is_valid_license\": true veya false,\n"
+        "  \"serial_or_barcode_no\": \"Varsa sağ üst/sol alttaki belge seri veya barkod numarası, yoksa null\",\n"
+        "  \"class_details\": [\n"
+        "    {\n"
+        "      \"license_class\": \"B\",\n"
+        "      \"issue_date\": \"GG.AA.YYYY (10. sütun)\",\n"
+        "      \"expiry_date\": \"GG.AA.YYYY (11. sütun)\",\n"
+        "      \"restriction_codes\": \"Varsa 12. sütundaki kod (örn: 01.06), yoksa null\"\n"
+        "    }\n"
+        "  ],\n"
+        "  \"general_restrictions\": \"Varsa 12. madde genel kısıtlama kodları, yoksa null\"\n"
+        "}"
+    )
 
     try:
         raw_reply = analyze_with_gemini(image, prompt, json_mode=True)
