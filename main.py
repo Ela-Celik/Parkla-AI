@@ -1,7 +1,8 @@
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, UploadFile, Form
 from fastapi.middleware.cors import CORSMiddleware
 from ultralytics import YOLO
 from pydantic import BaseModel, Field
+from typing import Optional
 import io
 import json
 import os
@@ -16,7 +17,7 @@ load_dotenv()
 app = FastAPI(
     title="Parkla AI Service",
     description="Parkla projesi için Araç, Park Tabelası ve Sürücü Ehliyeti Analiz Mikroservisi",
-    version="1.2.0"
+    version="1.2.1"
 )
 
 app.add_middleware(
@@ -59,11 +60,14 @@ def analyze_with_gemini(image: Image.Image, prompt: str, json_mode: bool = False
 
 @app.get("/")
 def home():
-    return {"message": "Parkla AI Servisi Çalışıyor! (v1.2.0 - Boş Park Yeri ve Ehliyet OCR Aktif)"}
+    return {"message": "Parkla AI Servisi Çalışıyor! (v1.2.1 - Boş/Dolu Eşleşme Kontrolü ve Ehliyet OCR Aktif)"}
 
 
 @app.post("/analyze-image")
-async def analyze_image(file: UploadFile = File(...)):
+async def analyze_image(
+    file: UploadFile = File(...),
+    expected_status: Optional[str] = Form(None)  # "empty", "occupied", "bos", "dolu" değerlerini kabul eder
+):
     contents = await file.read()
     image = Image.open(io.BytesIO(contents))
 
@@ -102,23 +106,41 @@ async def analyze_image(file: UploadFile = File(...)):
         print(f"Park alanı analizi hatası: {e}")
 
     is_valid = (is_parking_area or has_vehicle) and not has_no_parking_sign
-    status = "APPROVED" if is_valid else "REJECTED"
+    is_empty_spot = is_valid and not has_vehicle
+
+    # Kullanıcının seçimi (expected_status) ile AI sonucunu (is_empty_spot) karşılaştırma
+    status_mismatch = False
+    mismatch_message = ""
+
+    if is_valid and expected_status:
+        normalized_choice = expected_status.strip().lower()
+        if normalized_choice in ["empty", "bos", "boş", "true"] and not is_empty_spot:
+            status_mismatch = True
+            mismatch_message = "Boş park yeri seçtiniz ancak görselde araç tespit edildi (alan dolu görünüyor)."
+        elif normalized_choice in ["occupied", "full", "dolu", "false"] and is_empty_spot:
+            status_mismatch = True
+            mismatch_message = "Dolu park yeri seçtiniz ancak görseldeki park alanı boş görünüyor."
+
+    final_approved = is_valid and not status_mismatch
+    status = "APPROVED" if final_approved else "REJECTED"
 
     if has_no_parking_sign:
         message = "Park yasağı tabelası tespit edildi, alan park için uygun değil."
     elif not is_valid:
         message = "Görselde geçerli bir park alanı veya araç tespit edilemedi."
+    elif status_mismatch:
+        message = mismatch_message
     elif has_vehicle:
-        message = "Park alanı ve araç görseli doğrulandı."
+        message = "Dolu park alanı ve araç görseli doğrulandı."
     else:
         message = "Boş park alanı başarıyla doğrulandı."
 
     return {
         "is_valid_parking_image": is_valid,
-        "is_empty_spot": is_valid and not has_vehicle,
+        "is_empty_spot": is_empty_spot,
         "detected_objects": list(set(detected_classes)),
         "has_no_parking_sign": has_no_parking_sign,
-        "confidence_score": 0.92 if is_valid else 0.20,
+        "confidence_score": 0.92 if final_approved else 0.20,
         "status": status,
         "message": message
     }
