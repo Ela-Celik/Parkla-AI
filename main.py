@@ -9,14 +9,15 @@ from dotenv import load_dotenv
 from PIL import Image
 from google import genai
 from google.genai import types
-from algorithms import calculate_dynamic_spot_confidence, evaluate_user_reputation
+from algorithms import calculate_dynamic_spot_confidence
+from algorithms import evaluate_user_reputation
 
 load_dotenv()
 
 app = FastAPI(
     title="Parkla AI Service",
     description="Parkla projesi için Araç, Park Tabelası ve Sürücü Ehliyeti Analiz Mikroservisi",
-    version="1.1.0"
+    version="1.2.0"
 )
 
 app.add_middleware(
@@ -47,7 +48,7 @@ def analyze_with_gemini(image: Image.Image, prompt: str, json_mode: bool = False
                 config=config
             )
             reply = response.text.strip()
-            print(f"\n--- 🤖 Başarıyla Çalışan Model: {model_name} ---\n")
+            print(f"\n--- Başarıyla Çalışan Model: {model_name} ---\n")
             return reply
         except Exception as e:
             last_error = str(e)
@@ -59,7 +60,7 @@ def analyze_with_gemini(image: Image.Image, prompt: str, json_mode: bool = False
 
 @app.get("/")
 def home():
-    return {"message": "Parkla AI Servisi Çalışıyor! (v1.1.0 - Ehliyet OCR Aktif)"}
+    return {"message": "Parkla AI Servisi Çalışıyor! (v1.2.0 - Boş Park Yeri ve Ehliyet OCR Aktif)"}
 
 
 @app.post("/analyze-image")
@@ -78,35 +79,45 @@ async def analyze_image(file: UploadFile = File(...)):
 
     has_vehicle = any(cls in VEHICLE_CLASSES for cls in detected_classes)
 
+    is_parking_area = False
     has_no_parking_sign = False
-    if has_vehicle:
-        prompt = (
-            "Fotoğrafta araç park etmeyi yasaklayan bir tabela ('Park Yapılmaz', "
-            "'Park Etmek Yasaktır', kırmızı dairesel 'P' üzeri kırmızı çizgili tabela vb.) var mı? "
-            "Yanıtı SADECE şu JSON formatında ver: {\"has_no_parking_sign\": true veya false}"
-        )
-        try:
-            raw_reply = analyze_with_gemini(image, prompt, json_mode=True)
-            parsed = json.loads(raw_reply)
-            has_no_parking_sign = bool(parsed.get("has_no_parking_sign", False))
-        except Exception as e:
-            print(f"Tabela analizi hatası: {e}")
 
-    is_valid = has_vehicle and not has_no_parking_sign
+    prompt = """Bu görseli incele ve SADECE aşağıdaki JSON formatında yanıt ver:
+{
+  "is_parking_area": true,
+  "has_no_parking_sign": false
+}
+Kurallar:
+- Görsel açık veya kapalı bir otopark yeri, park çizgileri olan bir alan, yol kenarı park cebi veya araç park edilebilecek bir sokak/alan gösteriyorsa is_parking_area değerini true yap. Alakasız bir nesne, selfie, hayvan, ev içi veya ekran görüntüsü ise false yap.
+- Görselde Park Yapılmaz, Park Etmek Yasaktır veya kırmızı çizgili P park yasağı tabelası varsa has_no_parking_sign değerini true yap, yoksa false yap."""
+
+    try:
+        raw_reply = analyze_with_gemini(image, prompt, json_mode=True)
+        clean_json = raw_reply.replace("```json", "").replace("```", "").strip()
+        parsed = json.loads(clean_json)
+        is_parking_area = bool(parsed.get("is_parking_area", False))
+        has_no_parking_sign = bool(parsed.get("has_no_parking_sign", False))
+    except Exception as e:
+        print(f"Park alanı analizi hatası: {e}")
+
+    is_valid = (is_parking_area or has_vehicle) and not has_no_parking_sign
     status = "APPROVED" if is_valid else "REJECTED"
 
-    if not has_vehicle:
-        message = "Görselde araç tespit edilemedi."
-    elif has_no_parking_sign:
+    if has_no_parking_sign:
         message = "Park yasağı tabelası tespit edildi, alan park için uygun değil."
+    elif not is_valid:
+        message = "Görselde geçerli bir park alanı veya araç tespit edilemedi."
+    elif has_vehicle:
+        message = "Park alanı ve araç görseli doğrulandı."
     else:
-        message = "Geçerli park/araç görseli doğrulandı."
+        message = "Boş park alanı başarıyla doğrulandı."
 
     return {
         "is_valid_parking_image": is_valid,
+        "is_empty_spot": is_valid and not has_vehicle,
         "detected_objects": list(set(detected_classes)),
         "has_no_parking_sign": has_no_parking_sign,
-        "confidence_score": 0.90 if is_valid else 0.20,
+        "confidence_score": 0.92 if is_valid else 0.20,
         "status": status,
         "message": message
     }
@@ -117,19 +128,17 @@ async def analyze_license(file: UploadFile = File(...)):
     contents = await file.read()
     image = Image.open(io.BytesIO(contents))
 
-    prompt = (
-        "Bu görseli incele. Görsel geçerli bir sürücü belgesi (ehliyet) ise üzerindeki bilgileri ayıkla. "
-        "Yanıtı SADECE aşağıdaki JSON şemasında ver, okunamayan veya bulunmayan alanlara null yaz:\n"
-        "{\n"
-        "  \"is_valid_license\": true veya false,\n"
-        "  \"full_name\": \"Adı ve Soyadı\",\n"
-        "  \"tc_no\": \"11 haneli T.C. Kimlik Numarası\",\n"
-        "  \"birth_date\": \"GG.AA.YYYY formatında doğum tarihi\",\n"
-        "  \"license_class\": \"Ehliyet sınıfı (ör: B, A2)\",\n"
-        "  \"expiry_date\": \"GG.AA.YYYY formatında son geçerlilik tarihi\",\n"
-        "  \"document_no\": \"Belge / Seri numarası\"\n"
-        "}"
-    )
+    prompt = """Bu görseli incele. Görsel geçerli bir sürücü belgesi (ehliyet) ise üzerindeki bilgileri ayıkla.
+Yanıtı SADECE aşağıdaki JSON şemasında ver, okunamayan veya bulunmayan alanlara null yaz:
+{
+  "is_valid_license": true,
+  "full_name": "Adı ve Soyadı",
+  "tc_no": "11 haneli T.C. Kimlik Numarası",
+  "birth_date": "GG.AA.YYYY formatında doğum tarihi",
+  "license_class": "Ehliyet sınıfı (ör: B, A2)",
+  "expiry_date": "GG.AA.YYYY formatında son geçerlilik tarihi",
+  "document_no": "Belge / Seri numarası"
+}"""
 
     try:
         raw_reply = analyze_with_gemini(image, prompt, json_mode=True)
@@ -162,15 +171,82 @@ async def analyze_license_back(file: UploadFile = File(...)):
     image_bytes = await file.read()
     image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
 
-    prompt = (
-        "Sen bir sürücü belgesi doğrulama asistanısın. Yüklenen görselin bir T.C. veya uluslararası "
-        "sürücü belgesinin ARKA YÜZÜ olup olmadığını kontrol et ve yanıtı SADECE aşağıdaki JSON şemasında ver:\n"
-        "{\n"
-        "  \"is_valid_license\": true veya false,\n"
-        "  \"serial_or_barcode_no\": \"Varsa sağ üst/sol alttaki belge seri veya barkod numarası, yoksa null\",\n"
-        "  \"class_details\": [\n"
-        "    {\n"
-        "      \"license_class\": \"B\",\n"
-        "      \"issue_date\": \"GG.AA.YYYY (10. sütun)\",\n"
-        "      \"expiry_date\": \"GG.AA.YYYY (11. sütun)\",\n"
-        "
+    prompt = """Sen bir sürücü belgesi doğrulama asistanısın. Yüklenen görselin bir T.C. veya uluslararası sürücü belgesinin ARKA YÜZÜ olup olmadığını kontrol et ve yanıtı SADECE aşağıdaki JSON şemasında ver:
+{
+  "is_valid_license": true,
+  "serial_or_barcode_no": "Varsa sağ üst/sol alttaki belge seri veya barkod numarası, yoksa null",
+  "class_details": [
+    {
+      "license_class": "B",
+      "issue_date": "GG.AA.YYYY (10. sütun)",
+      "expiry_date": "GG.AA.YYYY (11. sütun)",
+      "restriction_codes": "Varsa 12. sütundaki kod (örn: 01.06), yoksa null"
+    }
+  ],
+  "general_restrictions": "Varsa 12. madde genel kısıtlama kodları, yoksa null"
+}"""
+
+    try:
+        raw_reply = analyze_with_gemini(image, prompt, json_mode=True)
+        clean_json = raw_reply.replace("```json", "").replace("```", "").strip()
+        back_data = json.loads(clean_json)
+    except Exception as e:
+        return {
+            "status": "ERROR",
+            "message": f"Ehliyet arka yüz analizi sırasında hata oluştu: {str(e)}"
+        }
+
+    is_valid = bool(back_data.get("is_valid_license", False))
+    status = "APPROVED" if is_valid else "REJECTED"
+    message = (
+        "Sürücü belgesi arka yüzü doğrulandı ve sınıf bilgileri okundu."
+        if is_valid
+        else "Görselde geçerli bir sürücü belgesi arka yüzü tespit edilemedi."
+    )
+
+    return {
+        "status": status,
+        "message": message,
+        "confidence_score": 0.94 if is_valid else 0.15,
+        "extracted_data": back_data
+    }
+
+
+class SpotConfidenceRequest(BaseModel):
+    initial_ai_confidence: float = Field(..., ge=0.0, le=1.0, example=0.92)
+    elapsed_minutes: float = Field(..., ge=0.0, example=15.0)
+    still_empty_votes: int = Field(0, ge=0, example=2)
+    now_occupied_votes: int = Field(0, ge=0, example=0)
+    reporter_trust_score: float = Field(1.0, ge=0.0, le=1.0, example=0.90)
+
+
+@app.post("/calculate-spot-confidence", tags=["Değerlendirme Algoritmaları"])
+def spot_confidence_endpoint(payload: SpotConfidenceRequest):
+    return calculate_dynamic_spot_confidence(
+        initial_ai_confidence=payload.initial_ai_confidence,
+        elapsed_minutes=payload.elapsed_minutes,
+        still_empty_votes=payload.still_empty_votes,
+        now_occupied_votes=payload.now_occupied_votes,
+        reporter_trust_score=payload.reporter_trust_score,
+    )
+
+
+class UserReputationRequest(BaseModel):
+    user_id: str = Field(..., example="usr_1042")
+    total_reports: int = Field(..., ge=0, example=18)
+    verified_accurate_reports: int = Field(..., ge=0, example=16)
+    flagged_fake_reports: int = Field(..., ge=0, example=1)
+    consecutive_fake_streak: int = Field(0, ge=0, example=0)
+    is_license_verified: bool = Field(True, example=True)
+
+
+@app.post("/evaluate-user-reputation", tags=["Değerlendirme Algoritmaları"])
+def user_reputation_endpoint(payload: UserReputationRequest):
+    return evaluate_user_reputation(
+        user_id=payload.user_id,
+        total_reports=payload.total_reports,
+        verified_accurate_reports=payload.verified_accurate_reports,
+        flagged_fake_reports=payload.flagged_fake_reports,
+        consecutive_fake_streak=payload.consecutive_fake_streak,
+        is_license_verified=payload.is_license_verified,
+    )
