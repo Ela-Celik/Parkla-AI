@@ -34,7 +34,7 @@ VEHICLE_CLASSES = ["car", "bus", "truck", "motorcycle"]
 
 def analyze_with_gemini(image: Image.Image, prompt: str, json_mode: bool = False) -> str:
     """Gemini modelini kullanarak görsel analizi yapar ve gerçek hatayı gösterir."""
-   candidate_models = ['gemini-3.8-flash', 'gemini-2.5-flash']
+    candidate_models = ['gemini-3.8-flash', 'gemini-2.5-flash']
     config = types.GenerateContentConfig(response_mime_type="application/json") if json_mode else None
     last_error = "Bilinmeyen hata"
 
