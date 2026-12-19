@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from ultralytics import YOLO
 from pydantic import BaseModel, Field
 from typing import Optional
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import os
@@ -12,14 +12,18 @@ from dotenv import load_dotenv
 from PIL import Image
 from google import genai
 from google.genai import types
-from algorithms import calculate_dynamic_spot_confidence, evaluate_user_reputation
+from algorithms import (
+    calculate_dynamic_spot_confidence,
+    evaluate_user_reputation,
+    format_parking_lot_status,
+)
 
 load_dotenv()
 
 app = FastAPI(
     title="Parkla AI Service",
     description="Parkla projesi için Araç, Park Tabelası ve Sürücü Ehliyeti Analiz Mikroservisi",
-    version="1.3.0"
+    version="1.4.0"
 )
 
 app.add_middleware(
@@ -42,6 +46,34 @@ VERIFICATION_DISCLAIMER = (
 )
 
 
+def parse_safe_coordinates(latitude: Optional[str], longitude: Optional[str]) -> dict:
+    if latitude is None and longitude is None:
+        return {
+            "latitude": None,
+            "longitude": None,
+            "is_location_valid": False,
+            "location_warning": "Konum verisi gönderilmedi; analiz konumsuz olarak tamamlandı.",
+        }
+    try:
+        lat_val = float(str(latitude).strip().replace(",", "."))
+        lng_val = float(str(longitude).strip().replace(",", "."))
+        if not (-90.0 <= lat_val <= 90.0 and -180.0 <= lng_val <= 180.0):
+            raise ValueError("Koordinat aralığı geçersiz.")
+        return {
+            "latitude": round(lat_val, 6),
+            "longitude": round(lng_val, 6),
+            "is_location_valid": True,
+            "location_warning": None,
+        }
+    except (ValueError, TypeError):
+        return {
+            "latitude": None,
+            "longitude": None,
+            "is_location_valid": False,
+            "location_warning": "Konum verisi hatalı formatta geldi; analiz kesilmeden tamamlandı.",
+        }
+
+
 def analyze_with_gemini(image: Image.Image, prompt: str, json_mode: bool = False) -> str:
     candidate_models = ['gemini-3.5-flash-lite']
     config = types.GenerateContentConfig(response_mime_type="application/json") if json_mode else None
@@ -55,7 +87,7 @@ def analyze_with_gemini(image: Image.Image, prompt: str, json_mode: bool = False
                 config=config
             )
             reply = response.text.strip()
-            print(f"\n--- 🤖 Başarıyla Çalışan Model: {model_name} ---\n")
+            print(f"\n--- Başarıyla Çalışan Model: {model_name} ---\n")
             return reply
         except Exception as e:
             last_error = str(e)
@@ -86,7 +118,6 @@ def analyze_with_gemini_multi(images: list, prompt: str, json_mode: bool = False
 
 
 def is_date_expired(date_str: Optional[str]) -> Optional[bool]:
-    """GG.AA.YYYY formatındaki tarihin geçip geçmediğini kontrol eder."""
     if not date_str:
         return None
     try:
@@ -99,7 +130,6 @@ def is_date_expired(date_str: Optional[str]) -> Optional[bool]:
 
 
 def is_suspicious_tc(tc_no: Optional[str]) -> bool:
-    """Örnek/sahte T.C. kimlik numaralarını yakalar."""
     if not tc_no:
         return True
     digits = re.sub(r"\D", "", str(tc_no))
@@ -112,14 +142,18 @@ def is_suspicious_tc(tc_no: Optional[str]) -> bool:
 
 @app.get("/")
 def home():
-    return {"message": "Parkla AI Servisi Çalışıyor! (v1.3.0 - Sıkı Ehliyet & Park Alanı Doğrulama Aktif)"}
+    return {"message": "Parkla AI Servisi Çalışıyor! (v1.4.0 - Harita Doluluk & Güvenli Konum Desteği Aktif)"}
 
 
 @app.post("/analyze-image")
 async def analyze_image(
     file: UploadFile = File(...),
-    expected_status: Optional[str] = Form(None)
+    expected_status: Optional[str] = Form(None),
+    latitude: Optional[str] = Form(None),
+    longitude: Optional[str] = Form(None),
 ):
+    location_info = parse_safe_coordinates(latitude, longitude)
+
     contents = await file.read()
     image = Image.open(io.BytesIO(contents))
 
@@ -193,7 +227,8 @@ async def analyze_image(
         "has_no_parking_sign": has_no_parking_sign,
         "confidence_score": 0.92 if final_approved else 0.20,
         "status": status,
-        "message": message
+        "message": message,
+        "location": location_info,
     }
 
 
@@ -241,7 +276,6 @@ async def analyze_license(file: UploadFile = File(...)):
     expired = is_date_expired(license_data.get("expiry_date"))
     bad_tc = is_suspicious_tc(license_data.get("tc_no"))
 
-    # Reddetme nedenlerini sırayla kontrol et
     reject_reason = None
     if not is_front:
         reject_reason = "Görsel geçerli bir sürücü belgesi ÖN YÜZÜ değil (arka yüz veya alakasız görsel yüklendi)."
@@ -336,7 +370,6 @@ async def verify_license_pair(
     front_file: UploadFile = File(...),
     back_file: UploadFile = File(...)
 ):
-    """Ön ve arka yüzü birlikte kontrol eder, aynı belgeye ait olup olmadığını doğrular."""
     front_res = await analyze_license(front_file)
     back_res = await analyze_license_back(back_file)
 
@@ -417,3 +450,61 @@ def user_reputation_endpoint(payload: UserReputationRequest):
         consecutive_fake_streak=payload.consecutive_fake_streak,
         is_license_verified=payload.is_license_verified,
     )
+
+
+class ParkingLotStatusRequest(BaseModel):
+    lot_id: str = Field(..., example="lot_01")
+    name: str = Field(..., example="Beşiktaş Kapalı Otopark")
+    latitude: float = Field(..., example=41.0422)
+    longitude: float = Field(..., example=29.0067)
+    available_spots: int = Field(..., ge=0, example=3)
+    last_updated_at: str = Field(..., example="2026-12-19T09:20:00Z")
+
+
+@app.post("/format-parking-lot-status", tags=["Harita & Doluluk"])
+def parking_lot_status_endpoint(payload: ParkingLotStatusRequest):
+    return format_parking_lot_status(
+        lot_id=payload.lot_id,
+        name=payload.name,
+        latitude=payload.latitude,
+        longitude=payload.longitude,
+        available_spots=payload.available_spots,
+        last_updated_iso=payload.last_updated_at,
+    )
+
+
+@app.get("/map-parking-lots", tags=["Harita & Doluluk"])
+def get_sample_map_parking_lots():
+    now = datetime.now(timezone.utc)
+
+    sample_lots = [
+        format_parking_lot_status(
+            lot_id="lot_01",
+            name="Merkez Otopark A",
+            latitude=41.0082,
+            longitude=28.9784,
+            available_spots=3,
+            last_updated_iso=(now - timedelta(minutes=2)).isoformat(),
+        ),
+        format_parking_lot_status(
+            lot_id="lot_02",
+            name="Sahil Otopark B",
+            latitude=41.0125,
+            longitude=28.9830,
+            available_spots=2,
+            last_updated_iso=(now - timedelta(minutes=7)).isoformat(),
+        ),
+        format_parking_lot_status(
+            lot_id="lot_03",
+            name="Çarşı Otopark C",
+            latitude=41.0050,
+            longitude=28.9720,
+            available_spots=0,
+            last_updated_iso=(now - timedelta(minutes=16)).isoformat(),
+        ),
+    ]
+
+    return {
+        "count": len(sample_lots),
+        "parking_lots": sample_lots,
+    }
