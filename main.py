@@ -170,16 +170,19 @@ async def analyze_image(
 
     is_parking_area = False
     has_no_parking_sign = False
+    has_empty_parking_spot = False
 
     prompt = (
         "Bu görseli incele ve SADECE aşağıdaki JSON formatında yanıt ver:\n"
         "{\n"
         "  \"is_parking_area\": true veya false,\n"
-        "  \"has_no_parking_sign\": true veya false\n"
+        "  \"has_no_parking_sign\": true veya false,\n"
+        "  \"has_empty_parking_spot\": true veya false\n"
         "}\n"
         "Kurallar:\n"
         "- Görsel açık veya kapalı bir otopark yeri, park çizgileri olan bir alan, yol kenarı park cebi veya araç park edilebilecek bir sokak/alan gösteriyorsa is_parking_area: true yap. Alakasız bir nesne, selfie, hayvan, ev içi veya ekran görüntüsü ise false yap.\n"
-        "- Görselde 'Park Yapılmaz', 'Park Etmek Yasaktır' veya kırmızı çizgili 'P' park yasağı tabelası varsa has_no_parking_sign: true yap, yoksa false yap."
+        "- Görselde 'Park Yapılmaz', 'Park Etmek Yasaktır' veya kırmızı çizgili 'P' park yasağı tabelası varsa has_no_parking_sign: true yap, yoksa false yap.\n"
+        "- Kadrajın kenarlarında veya yanında başka arabalar park etmiş olsa bile, görselde bir aracın sığabileceği EN AZ 1 ADET BOŞ park çizgisi/cebi varsa has_empty_parking_spot: true yap. Tüm park yerleri tamamen doluysa false yap."
     )
 
     try:
@@ -188,11 +191,12 @@ async def analyze_image(
         parsed = json.loads(clean_json)
         is_parking_area = bool(parsed.get("is_parking_area", False))
         has_no_parking_sign = bool(parsed.get("has_no_parking_sign", False))
+        has_empty_parking_spot = bool(parsed.get("has_empty_parking_spot", False))
     except Exception as e:
         print(f"Park alanı analizi hatası: {e}")
 
     is_valid = (is_parking_area or has_vehicle) and not has_no_parking_sign
-    is_empty_spot = is_valid and not has_vehicle
+    is_empty_spot = is_valid and has_empty_parking_spot
 
     status_mismatch = False
     mismatch_message = ""
@@ -201,10 +205,10 @@ async def analyze_image(
         normalized_choice = expected_status.strip().lower()
         if normalized_choice in ["empty", "bos", "boş", "true"] and not is_empty_spot:
             status_mismatch = True
-            mismatch_message = "Boş park yeri seçtiniz ancak görselde araç tespit edildi (alan dolu görünüyor)."
+            mismatch_message = "Boş park yeri seçtiniz ancak görselde boş park alanı tespit edilemedi (alan dolu görünüyor)."
         elif normalized_choice in ["occupied", "full", "dolu", "false"] and is_empty_spot:
             status_mismatch = True
-            mismatch_message = "Dolu park yeri seçtiniz ancak görseldeki park alanı boş görünüyor."
+            mismatch_message = "Dolu park yeri seçtiniz ancak görselde boş park alanı bulunuyor."
 
     final_approved = is_valid and not status_mismatch
     status = "APPROVED" if final_approved else "REJECTED"
@@ -215,10 +219,10 @@ async def analyze_image(
         message = "Görselde geçerli bir park alanı veya araç tespit edilemedi."
     elif status_mismatch:
         message = mismatch_message
-    elif has_vehicle:
-        message = "Dolu park alanı ve araç görseli doğrulandı."
-    else:
+    elif is_empty_spot:
         message = "Boş park alanı başarıyla doğrulandı."
+    else:
+        message = "Dolu park alanı ve araç görseli doğrulandı."
 
     return {
         "is_valid_parking_image": is_valid,
