@@ -182,7 +182,7 @@ async def analyze_image(
         "Kurallar:\n"
         "- Görsel açık veya kapalı bir otopark yeri, park çizgileri olan bir alan, yol kenarı park cebi veya araç park edilebilecek bir sokak/alan gösteriyorsa is_parking_area: true yap. Alakasız bir nesne, selfie, hayvan, ev içi veya ekran görüntüsü ise false yap.\n"
         "- Görselde 'Park Yapılmaz', 'Park Etmek Yasaktır' veya kırmızı çizgili 'P' park yasağı tabelası varsa has_no_parking_sign: true yap, yoksa false yap.\n"
-        "- Kadrajın kenarlarında veya yanında başka arabalar park etmiş olsa bile, görselde bir aracın sığabileceği EN AZ 1 ADET BOŞ park çizgisi/cebi varsa has_empty_parking_spot: true yap. Tüm park yerleri tamamen doluysa false yap."
+        "- has_empty_parking_spot kararını verirken ÇOK DİKKATLİ OL: Sadece tam olarak bir aracın sığabileceği, sınırları çizgilerle veya iki araç arasındaki belirgin boşlukla açıkça görünen gerçek bir park cebi tamamen boşsa true yap. Araç geçiş yolu, boş asfalt zemin, yol kenarındaki rastgele boşluklar, çapraz açıyla çekilmiş kısmi çizgiler veya dolu araç sırasının önündeki boş alanlar KESİNLİKLE boş park yeri sayılmaz. Görseldeki asıl park ceplerinin tamamı veya büyük çoğunluğu araçlarla doluysa, ön planda boş zemin/asfalt görünse bile has_empty_parking_spot: false yap."
     )
 
     try:
