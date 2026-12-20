@@ -464,4 +464,4 @@ class ParkingLotStatusRequest(BaseModel):
     latitude: float = Field(..., example=41.0422)
     longitude: float = Field(..., example=29.0067)
     available_spots: int = Field(..., ge=0, example=3)
-    last_updated_at:
+    last_updated_at: str = Field(..., example="2026-12-19T09:20:00Z")
