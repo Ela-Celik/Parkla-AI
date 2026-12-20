@@ -180,9 +180,11 @@ async def analyze_image(
         "  \"has_empty_parking_spot\": true veya false\n"
         "}\n"
         "Kurallar:\n"
-        "- Görsel açık veya kapalı bir otopark yeri, park çizgileri olan bir alan, yol kenarı park cebi veya araç park edilebilecek bir sokak/alan gösteriyorsa is_parking_area: true yap. Alakasız bir nesne, selfie, hayvan, ev içi veya ekran görüntüsü ise false yap.\n"
+        "- Görsel açık/kapalı otopark, park çizgili alan veya araç park edilebilecek bir sokak/yol kenarı gösteriyorsa is_parking_area: true yap. Alakasız bir nesne, selfie, hayvan, ev içi veya ekran görüntüsü ise false yap.\n"
         "- Görselde 'Park Yapılmaz', 'Park Etmek Yasaktır' veya kırmızı çizgili 'P' park yasağı tabelası varsa has_no_parking_sign: true yap, yoksa false yap.\n"
-        "- has_empty_parking_spot kararını verirken ÇOK DİKKATLİ OL: Sadece tam olarak bir aracın sığabileceği, sınırları çizgilerle veya iki araç arasındaki belirgin boşlukla açıkça görünen gerçek bir park cebi tamamen boşsa true yap. Araç geçiş yolu, boş asfalt zemin, yol kenarındaki rastgele boşluklar, çapraz açıyla çekilmiş kısmi çizgiler veya dolu araç sırasının önündeki boş alanlar KESİNLİKLE boş park yeri sayılmaz. Görseldeki asıl park ceplerinin tamamı veya büyük çoğunluğu araçlarla doluysa, ön planda boş zemin/asfalt görünse bile has_empty_parking_spot: false yap."
+        "- has_empty_parking_spot:\n"
+        "  * Çizgili veya ÇİZGİSİZ olması fark etmez; iki park etmiş araç arasında ya da yol kenarında bir otomobilin rahatça park edebileceği net, açık bir boşluk varsa true yap.\n"
+        "  * ANCAK görseldeki araç sırası tamamen doluysa, ön planda veya köşelerde görünen yarım/kısmi beyaz çizgileri, kaldırım kenarlarını ya da araçların önündeki boş asfalt/yol alanını kesinlikle boş park yeri sayma ve false yap."
     )
 
     try:
@@ -462,53 +464,4 @@ class ParkingLotStatusRequest(BaseModel):
     latitude: float = Field(..., example=41.0422)
     longitude: float = Field(..., example=29.0067)
     available_spots: int = Field(..., ge=0, example=3)
-    last_updated_at: str = Field(..., example="2026-12-19T09:20:00Z")
-
-
-@app.post("/format-parking-lot-status", tags=["Harita & Doluluk"])
-def parking_lot_status_endpoint(payload: ParkingLotStatusRequest):
-    return format_parking_lot_status(
-        lot_id=payload.lot_id,
-        name=payload.name,
-        latitude=payload.latitude,
-        longitude=payload.longitude,
-        available_spots=payload.available_spots,
-        last_updated_iso=payload.last_updated_at,
-    )
-
-
-@app.get("/map-parking-lots", tags=["Harita & Doluluk"])
-def get_sample_map_parking_lots():
-    now = datetime.now(timezone.utc)
-
-    sample_lots = [
-        format_parking_lot_status(
-            lot_id="lot_01",
-            name="Merkez Otopark A",
-            latitude=41.0082,
-            longitude=28.9784,
-            available_spots=3,
-            last_updated_iso=(now - timedelta(minutes=2)).isoformat(),
-        ),
-        format_parking_lot_status(
-            lot_id="lot_02",
-            name="Sahil Otopark B",
-            latitude=41.0125,
-            longitude=28.9830,
-            available_spots=2,
-            last_updated_iso=(now - timedelta(minutes=7)).isoformat(),
-        ),
-        format_parking_lot_status(
-            lot_id="lot_03",
-            name="Çarşı Otopark C",
-            latitude=41.0050,
-            longitude=28.9720,
-            available_spots=0,
-            last_updated_iso=(now - timedelta(minutes=16)).isoformat(),
-        ),
-    ]
-
-    return {
-        "count": len(sample_lots),
-        "parking_lots": sample_lots,
-    }
+    last_updated_at:
